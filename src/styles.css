@@ -334,3 +334,5 @@ input[type="date"] { min-height: 40px; }
 
 .cat-note { font-size: 12px; margin-top: 2px; }
 .donut-note { text-align: center; margin-top: 10px; }
+
+.period-source { margin: 2px 0 16px; font-size: 12.5px; }

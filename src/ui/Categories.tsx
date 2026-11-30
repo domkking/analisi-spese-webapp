@@ -2,11 +2,15 @@ import { useState, type FormEvent } from "react";
 
 import {
   addMethod,
+  categoriesFor,
+  categorySource,
   deleteCategory,
   deleteMethod,
   formatEur,
   formatInput,
+  formatPeriodLabel,
   parseAmount,
+  periodBounds,
   reorderCategories,
   reorderMethods,
   sortCategories,
@@ -21,9 +25,18 @@ import { useConfirm } from "./components/Confirm.tsx";
 import { Field } from "./components/Field.tsx";
 import { SortableList } from "./components/SortableList.tsx";
 
-export function Categories() {
+/** Etichetta leggibile di un periodo («15 ott – 14 nov 2026»). */
+function periodLabel(key: string, payDay: number): string {
+  const { start, end } = periodBounds(key, payDay);
+  return formatPeriodLabel(start, end);
+}
+
+/** Categorie e budget del periodo selezionato: ogni periodo ha il proprio elenco, le modifiche non toccano i periodi precedenti. */
+export function Categories({ periodKey }: { periodKey: string }) {
   const { ledger, commit } = useApp();
   const confirm = useConfirm();
+  const categories = categoriesFor(ledger, periodKey);
+  const source = categorySource(ledger, periodKey);
   const [name, setName] = useState("");
   const [budget, setBudget] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -31,7 +44,7 @@ export function Categories() {
   const [selectedMethod, setSelectedMethod] = useState<string | null>(null);
 
   // se l'elemento in modifica non esiste più (es. eliminato da un'altra scheda) si torna a «nuovo»
-  const editingCategory = selected !== null && ledger.categories.some((c) => c.name === selected) ? selected : null;
+  const editingCategory = selected !== null && categories.some((c) => c.name === selected) ? selected : null;
   const editingMethod = selectedMethod !== null && ledger.methods.includes(selectedMethod) ? selectedMethod : null;
 
   function resetCategoryForm(): void {
@@ -49,7 +62,8 @@ export function Categories() {
     event.preventDefault();
     const saved = await commit((l) => {
       const cents = parseAmount(budget);
-      const change = editingCategory !== null ? updateCategory(l, editingCategory, name, cents) : upsertCategory(l, name, cents);
+      const change =
+        editingCategory !== null ? updateCategory(l, periodKey, editingCategory, name, cents) : upsertCategory(l, periodKey, name, cents);
       return { ...change, value: true };
     });
     if (saved) resetCategoryForm();
@@ -60,7 +74,7 @@ export function Categories() {
       resetCategoryForm();
       return;
     }
-    const found = ledger.categories.find((c) => c.name === id);
+    const found = categories.find((c) => c.name === id);
     if (!found) return;
     setSelected(id);
     setName(found.name);
@@ -70,12 +84,12 @@ export function Categories() {
   async function removeCategory(id: string): Promise<void> {
     const ok = await confirm({
       title: `Eliminare la categoria «${id}»?`,
-      message: "I movimenti già registrati con questa categoria restano, ma la categoria non avrà più un budget.",
+      message: `La categoria viene tolta solo da questo periodo (${periodLabel(periodKey, ledger.payDay)}): i periodi precedenti non cambiano. I movimenti già registrati in questo periodo restano, ma senza budget.`,
       confirmLabel: "Elimina",
       tone: "danger",
     });
     if (!ok) return;
-    await commit((l) => deleteCategory(l, id));
+    await commit((l) => deleteCategory(l, periodKey, id));
     if (selected === id) resetCategoryForm();
   }
 
@@ -115,25 +129,34 @@ export function Categories() {
         <div className="panel-head">
           <div>
             <h2 className="section-title">Categorie e budget</h2>
-            <p className="muted">Clicca una riga per modificarla · trascina o usa ▲▼ per riordinare</p>
+            <p className="muted">
+              {periodLabel(periodKey, ledger.payDay)} · clicca una riga per modificarla · trascina o usa ▲▼ per riordinare
+            </p>
           </div>
-          <button type="button" className="ghost" onClick={() => void commit(sortCategories)}>
+          <button type="button" className="ghost" onClick={() => void commit((l) => sortCategories(l, periodKey))}>
             Ordina A–Z
           </button>
         </div>
         <SortableList
           label="Categorie"
           emptyText="Nessuna categoria: aggiungine una qui sotto."
-          items={ledger.categories.map((c) => ({ id: c.name, primary: c.name, secondary: formatEur(c.budgetCents) }))}
+          items={categories.map((c) => ({ id: c.name, primary: c.name, secondary: formatEur(c.budgetCents) }))}
           selectedId={editingCategory}
-          onReorder={(order) => void commit((l) => reorderCategories(l, order))}
+          onReorder={(order) => void commit((l) => reorderCategories(l, periodKey, order))}
           onSelect={pickCategory}
           onDelete={(id) => void removeCategory(id)}
         />
         <div className="summary">
           <span>TOTALE BUDGET</span>
-          <strong>{formatEur(totalCategoryBudget(ledger))}</strong>
+          <strong>{formatEur(totalCategoryBudget(ledger, periodKey))}</strong>
         </div>
+        <p className="muted period-source" data-testid="category-source">
+          {source.own
+            ? "Configurazione di questo periodo: le modifiche non cambiano i periodi precedenti."
+            : source.from === null
+              ? "Elenco iniziale: le modifiche valgono da questo periodo in poi, i periodi precedenti non cambiano."
+              : `Copiate dal periodo ${periodLabel(source.from, ledger.payDay)}: le modifichi qui senza toccare quel periodo.`}
+        </p>
         <form className={`inline-form${editingCategory !== null ? " editing-card" : ""}`} onSubmit={(event) => void saveCategory(event)}>
           <h3 className="form-title">{editingCategory !== null ? `Modifica «${editingCategory}»` : "Nuova categoria"}</h3>
           <Field label="Nome categoria" className="grow">

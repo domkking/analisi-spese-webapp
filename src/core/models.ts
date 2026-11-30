@@ -35,7 +35,16 @@ export interface PeriodParams {
 /** Tutti i dati dell'utente. */
 export interface Ledger {
   readonly payDay: number;
+  /**
+   * Elenco BASE di categorie e budget: vale per i periodi precedenti alla prima configurazione
+   * (e per tutto lo storico dei dati nati prima della gestione per periodo).
+   */
   readonly categories: readonly CategoryBudget[];
+  /**
+   * Categorie e budget configurati per singolo periodo (chiave «AAAA-MM»). Un periodo senza voce eredita
+   * l'elenco del periodo configurato precedente (o quello base) e ne ottiene una copia alla prima modifica.
+   */
+  readonly periodCategories: Readonly<Record<string, readonly CategoryBudget[]>>;
   readonly methods: readonly string[];
   /** Chiave periodo «AAAA-MM» -> parametri impostati a mano. */
   readonly overrides: Readonly<Record<string, PeriodParams>>;

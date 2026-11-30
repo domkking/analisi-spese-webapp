@@ -6,6 +6,8 @@
 import { DEFAULTS, LIMITS, SCHEMA_VERSION } from "./config.ts";
 import { ValidationError } from "./errors.ts";
 import { createDefaultLedger } from "./ledger.ts";
+import { categoriesFor } from "./metrics.ts";
+import { keyForDate } from "./periods.ts";
 import type { CategoryBudget, Fund, Ledger, Movement, PeriodParams } from "./models.ts";
 import { centsToDecimalString, jsonToCents } from "./money.ts";
 import { cleanText, isValidId, parseIsoDate, parsePayDay, validatePeriodKey } from "./validation.ts";
@@ -43,6 +45,14 @@ export function ledgerToJson(ledger: Ledger): Record<string, unknown> {
     giorno_inizio: ledger.payDay,
     // fromEntries definisce proprietà proprie: sicuro anche per nomi come «__proto__»
     categorie: Object.fromEntries(ledger.categories.map((c) => [c.name, centsToDecimalString(c.budgetCents)])),
+    // categorie e budget per periodo (lista ordinata di {nome, budget}); omesso se nessun periodo è configurato
+    ...(Object.keys(ledger.periodCategories).length > 0 && {
+      categorie_mensili: Object.fromEntries(
+        Object.entries(ledger.periodCategories)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([key, list]) => [key, list.map((c) => ({ nome: c.name, budget: centsToDecimalString(c.budgetCents) }))]),
+      ),
+    }),
     metodi: [...ledger.methods],
     mesi: Object.fromEntries(overrides),
     movimenti: ledger.movements.map((m) => ({
@@ -75,6 +85,29 @@ function parseCategories(raw: unknown): CategoryBudget[] {
     const index = result.findIndex((c) => c.name === name);
     if (index >= 0) result[index] = { name, budgetCents };
     else result.push({ name, budgetCents });
+  }
+  return result;
+}
+
+function parsePeriodCategories(raw: unknown): Record<string, CategoryBudget[]> {
+  const entries = Object.entries(asObject(raw, "categorie_mensili"));
+  if (entries.length > LIMITS.maxConfiguredPeriods) throw new ValidationError("File dati non valido: troppi periodi configurati.");
+  const result: Record<string, CategoryBudget[]> = {};
+  for (const [key, rawList] of entries) {
+    validatePeriodKey(key); // solo «AAAA-MM»: nessuna chiave pericolosa
+    const items = asArray(rawList, "categorie_mensili");
+    if (items.length > LIMITS.maxCategories) throw new ValidationError("File dati non valido: troppe categorie in un periodo.");
+    const list: CategoryBudget[] = [];
+    for (const item of items) {
+      const row = asObject(item, "categoria");
+      const name = cleanText(own(row, "nome"), "Categoria", LIMITS.maxNameLength);
+      const budgetCents = jsonToCents(own(row, "budget"));
+      if (budgetCents < 0) throw new ValidationError("File dati non valido: budget negativo.");
+      const index = list.findIndex((c) => c.name === name);
+      if (index >= 0) list[index] = { name, budgetCents };
+      else list.push({ name, budgetCents });
+    }
+    result[key] = list;
   }
   return result;
 }
@@ -158,20 +191,27 @@ export function ledgerFromJson(raw: unknown, newId: () => string): Ledger {
   const base = createDefaultLedger();
   const payDay = own(data, "giorno_inizio");
   const categories = own(data, "categorie");
+  const periodCategories = own(data, "categorie_mensili");
   const methods = own(data, "metodi");
   const overrides = own(data, "mesi");
   const movements = own(data, "movimenti");
   const funds = own(data, "fondi");
-  const parsedCategories = categories === undefined ? base.categories : parseCategories(categories);
-  const known = new Set(parsedCategories.map((c) => c.name));
-  return {
+
+  const parsed: Ledger = {
     payDay: payDay === undefined ? DEFAULTS.payDay : parsePayDay(payDay),
-    categories: parsedCategories,
+    categories: categories === undefined ? base.categories : parseCategories(categories),
+    periodCategories: periodCategories === undefined ? {} : parsePeriodCategories(periodCategories),
     methods: methods === undefined ? base.methods : parseMethods(methods),
     overrides: overrides === undefined ? {} : parseOverrides(overrides),
     movements: movements === undefined ? [] : parseMovements(movements, newId),
-    // un fondo assegnato a una categoria che non esiste più (file modificato a mano) diventa «senza categoria»
-    funds: funds === undefined ? [] : parseFunds(funds, newId).map((f) => (f.category !== null && !known.has(f.category) ? { ...f, category: null } : f)),
+    funds: funds === undefined ? [] : parseFunds(funds, newId),
+  };
+  // un fondo assegnato a una categoria che non esiste (più) nel SUO periodo (file modificato a mano) diventa «senza categoria»
+  return {
+    ...parsed,
+    funds: parsed.funds.map((f) =>
+      f.category !== null && !categoriesFor(parsed, keyForDate(f.date, parsed.payDay)).some((c) => c.name === f.category) ? { ...f, category: null } : f,
+    ),
   };
 }
 

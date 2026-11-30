@@ -7,7 +7,7 @@ Stack: React 19 + TypeScript (rigoroso) + Vite. Nessun'altra dipendenza a runtim
 
 ## Stato delle verifiche (leggi prima di pubblicare)
 Questo progetto è stato scritto e provato in un ambiente **senza accesso a internet**, quindi `npm install` e `vite build` **non sono stati eseguiti**. Verificato:
-- 79 test della logica (`npm test`) ✔
+- 97 test della logica (`npm test`) ✔
 - Controllo dei tipi (TypeScript, tutte le opzioni rigorose) ✔ — con tipi React semplificati
 - Test end-to-end in Chromium reale (inserimento, fondi, finestre di conferma, persistenza, backup/import, file corrotti, più schede, drag & drop, CSP attiva senza errori) ✔ — con un bundle esbuild equivalente
 
@@ -139,3 +139,15 @@ Nel modulo *Fondi* si può scegliere una **categoria** oppure **«Nessuna catego
 - Un rimborso maggiore della spesa dà una spesa netta negativa (visibile nel pannello, esclusa dal grafico, percentuale mai sotto 0 %).
 - Rinominando una categoria il fondo la segue; eliminandola il fondo torna «senza categoria» (i movimenti conservano il nome come storico).
 - Formato file versione 4: la chiave `categoria` compare nei fondi solo se assegnata; i file senza (versioni precedenti, app desktop) si importano normalmente, e una categoria inesistente nel file diventa «senza categoria».
+
+## Categorie e budget per periodo (versione 1.8)
+**Obiettivo**: poter cambiare categorie e budget senza perdere lo storico dei mesi precedenti.
+- **Modello** (`core/models.ts`): `Ledger.categories` è l'elenco *base* (storico/predefinito, usato dai periodi precedenti alla prima configurazione); `Ledger.periodCategories` contiene l'elenco di ogni periodo configurato (chiave `AAAA-MM`). `categoriesFor(ledger, periodo)` risolve l'elenco valido: quello del periodo, altrimenti quello del periodo configurato precedente, altrimenti il base. `categorySource` dice se è proprio o ereditato (e da quale periodo).
+- **Copia alla modifica**: un periodo non configurato *eredita* (nessun dato duplicato); alla prima modifica delle categorie, o quando riceve un movimento o un fondo, ne ottiene una **copia** e diventa indipendente (`ensurePeriod`). Dopo la copia le modifiche ai periodi precedenti non lo toccano più. Un periodo senza dati e senza modifiche segue il precedente (ereditarietà viva).
+- **Ambito delle operazioni** (`upsertCategory`, `updateCategory`, `deleteCategory`, `reorderCategories`, `sortCategories` prendono il periodo): riguardano **solo quel periodo**. La rinomina riporta il nuovo nome solo sui movimenti e fondi di quel periodo; l'eliminazione lascia i movimenti del periodo come storico («senza budget») e riporta a «nessuna categoria» i soli fondi di quel periodo assegnati alla categoria.
+- **Tutto il resto è per periodo**: totale budget, minimo automatico, budget residuo, avvisi di superamento, pannello categorie e grafico usano i budget *di quel periodo*; movimenti e fondi si validano sull'elenco del periodo della *loro data* (anche il menu del modulo cambia scegliendo la data); spostando un movimento di data conta l'elenco della nuova data.
+- **File** (versione 5): chiave `categorie_mensili` = `{ "AAAA-MM": [ { "nome", "budget" } ] }` (ordine conservato), omessa se vuota; i file precedenti si importano senza modifiche. Validazione: chiavi `AAAA-MM`, max 200 categorie per periodo, budget ≥ 0, nomi puliti; un fondo con una categoria assente nel *suo* periodo diventa «senza categoria».
+- **Interfaccia**: la scheda *Categorie & Budget* mostra il periodo selezionato e da dove arrivano le categorie («Elenco iniziale», «Copiate dal periodo …», «Configurazione di questo periodo»); la conferma di eliminazione ricorda che vale solo per il periodo.
+
+### «Parametri del periodo» reattivo
+Il modulo non copia più i valori in uno stato locale ricreato con trucchi: **deriva sempre i valori dallo store** (saldo, fondi, budget delle categorie, minimo) e tiene solo la *bozza* di ciò che l'utente sta digitando (`Draft`). Quindi si aggiorna subito quando cambiano fondi, categorie o dati — anche da un'altra scheda del browser — senza perdere ciò che si sta scrivendo; «Annulla modifiche» scarta la bozza. L'intestazione della sezione (riepilogo «Saldo … · Minimo …») e le caselle dei dettagli leggono dalle stesse metriche.

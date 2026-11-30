@@ -49,6 +49,12 @@ export function Help() {
 
       <h3>4. Categorie e metodi</h3>
       <p>
+        <strong>Categorie e budget sono per periodo.</strong> Ogni periodo ha il proprio elenco: aggiungere, modificare o eliminare una categoria o un budget in un
+        periodo non cambia i periodi precedenti, né i loro movimenti. Quando apri un periodo nuovo parte da una <em>copia</em> delle categorie e dei budget del
+        periodo precedente, che puoi modificare liberamente: la scheda ti dice da dove arrivano. Un periodo si «congela» appena lo modifichi o ci registri un
+        movimento o un fondo. I menu delle categorie nei moduli mostrano quelle del periodo della data scelta. I metodi di pagamento restano comuni a tutti i periodi.
+      </p>
+      <p>
         In «Categorie & Budget» imposti il budget massimo di ogni categoria e i metodi di pagamento. Riordina trascinando le righe o con ▲▼, oppure usa «Ordina
         A–Z». I movimenti già registrati restano anche se elimini una categoria.
       </p>

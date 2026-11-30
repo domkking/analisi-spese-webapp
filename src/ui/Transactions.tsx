@@ -7,6 +7,8 @@ import {
   formatEur,
   formatInput,
   movementsForKey,
+  categoriesFor,
+  keyForDate,
   parseAmount,
   periodBounds,
   plural,
@@ -49,7 +51,9 @@ export function Transactions({ periodKey, onPeriodChange }: Props) {
     if (editingId !== null && editing === null) setEditingId(null);
   }, [editingId, editing]);
 
-  const categoryNames = ledger.categories.map((c) => c.name);
+  // le categorie valide sono quelle del PERIODO della data scelta (ogni periodo ha il proprio elenco)
+  const formKey = /^\d{4}-\d{2}-\d{2}$/.test(date) ? keyForDate(date, ledger.payDay) : periodKey;
+  const categoryNames = categoriesFor(ledger, formKey).map((c) => c.name);
   // se la categoria/metodo del movimento in modifica è stata eliminata, resta selezionabile per non perderla
   const categoryOptions = editing && !categoryNames.includes(editing.category) ? [...categoryNames, editing.category] : categoryNames;
   const methodOptions = editing && !ledger.methods.includes(editing.method) ? [...ledger.methods, editing.method] : [...ledger.methods];

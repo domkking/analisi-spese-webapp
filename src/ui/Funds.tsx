@@ -7,6 +7,8 @@ import {
   formatEur,
   formatInput,
   fundsForKey,
+  categoriesFor,
+  keyForDate,
   parseAmount,
   periodBounds,
   plural,
@@ -49,7 +51,9 @@ export function Funds({ periodKey, onPeriodChange }: Props) {
   }, [editingId, editing]);
 
   // se la categoria scelta non esiste più si torna a «Nessuna categoria»
-  const categoryValue = category === "" || ledger.categories.some((c) => c.name === category) ? category : "";
+  const formKey = /^\d{4}-\d{2}-\d{2}$/.test(date) ? keyForDate(date, ledger.payDay) : periodKey;
+  const formCategories = categoriesFor(ledger, formKey);
+  const categoryValue = category === "" || formCategories.some((c) => c.name === category) ? category : "";
   const selectedIds = rows.filter((f) => selected.has(f.id)).map((f) => f.id);
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
 
@@ -124,7 +128,7 @@ export function Funds({ periodKey, onPeriodChange }: Props) {
         <Field label="Categoria">
           <select value={categoryValue} onChange={(e) => setCategory(e.target.value)}>
             <option value="">Nessuna categoria</option>
-            {ledger.categories.map((c) => (
+            {formCategories.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.name}
               </option>

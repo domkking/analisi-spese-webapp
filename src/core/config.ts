@@ -1,11 +1,13 @@
 /** Costanti centrali: limiti di sicurezza e valori predefiniti. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const LIMITS = {
   maxBackupChars: 20_000_000,
   maxMovements: 100_000,
   maxFunds: 20_000,
   maxCategories: 200,
+  /** Un periodo per ogni mese dal 2000 al 2100. */
+  maxConfiguredPeriods: 1_300,
   maxMethods: 50,
   maxNameLength: 40,
   maxDescriptionLength: 120,

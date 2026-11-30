@@ -1,6 +1,6 @@
 /** Calcoli di sola lettura: spese, saldi riportati, indicatori del periodo. */
 import { DEFAULTS } from "./config.ts";
-import type { CategoryRow, Fund, Ledger, Movement, PeriodMetrics } from "./models.ts";
+import type { CategoryBudget, CategoryRow, Fund, Ledger, Movement, PeriodMetrics } from "./models.ts";
 import { divRound } from "./money.ts";
 import { daysBetween, keyForDate, keyInRange, nextKey, periodBounds, prevKey } from "./periods.ts";
 
@@ -72,12 +72,34 @@ export function categoryTotals(ledger: Ledger, key: string): Map<string, number>
 }
 
 /** Tutte le categorie con la spesa del periodo (nell'ordine scelto dall'utente), più quelle senza budget che hanno movimenti. */
+/** Categoria e budget validi per il periodo: la propria configurazione, altrimenti quella del periodo configurato precedente, altrimenti l'elenco base. */
+export function categoriesFor(ledger: Ledger, key: string): readonly CategoryBudget[] {
+  const own = ledger.periodCategories[key];
+  if (own !== undefined) return own;
+  let source: string | undefined;
+  for (const candidate of Object.keys(ledger.periodCategories)) {
+    if (candidate < key && (source === undefined || candidate > source)) source = candidate;
+  }
+  return source === undefined ? ledger.categories : (ledger.periodCategories[source] ?? ledger.categories);
+}
+
+/** Da dove arrivano le categorie del periodo: configurate qui (own) o ereditate da un altro periodo (from; null = elenco base). */
+export function categorySource(ledger: Ledger, key: string): { own: boolean; from: string | null } {
+  if (ledger.periodCategories[key] !== undefined) return { own: true, from: key };
+  let source: string | null = null;
+  for (const candidate of Object.keys(ledger.periodCategories)) {
+    if (candidate < key && (source === null || candidate > source)) source = candidate;
+  }
+  return { own: false, from: source };
+}
+
 export function categoryOverview(ledger: Ledger, key: string): CategoryRow[] {
   const totals = categoryTotals(ledger, key);
   const funds = categoryFunds(ledger, key);
-  const budgeted = new Set(ledger.categories.map((c) => c.name));
+  const categories = categoriesFor(ledger, key);
+  const budgeted = new Set(categories.map((c) => c.name));
   return [
-    ...ledger.categories.map((c) => ({
+    ...categories.map((c) => ({
       name: c.name,
       budgetCents: c.budgetCents as number | null,
       spentCents: totals.get(c.name) ?? 0,
@@ -98,8 +120,9 @@ export function pickTopCategories(rows: readonly CategoryRow[], limit: number): 
   return { shown, hiddenCount: rows.length - shown.length };
 }
 
-export function totalCategoryBudget(ledger: Ledger): number {
-  return ledger.categories.reduce((sum, c) => sum + c.budgetCents, 0);
+/** Somma dei budget delle categorie del periodo. */
+export function totalCategoryBudget(ledger: Ledger, key: string): number {
+  return categoriesFor(ledger, key).reduce((sum, c) => sum + c.budgetCents, 0);
 }
 
 export function currentKey(ledger: Ledger, today: string): string {
@@ -152,7 +175,7 @@ export function openingBalance(ledger: Ledger, key: string, spent: SpentByKey, t
 
 /** Minimo automatico: saldo di partenza (inizio periodo + fondi) − totale dei budget delle categorie (può essere negativo). */
 export function autoMinBalance(ledger: Ledger, key: string, spent: SpentByKey, today: string): number {
-  return openingBalance(ledger, key, spent, today) - totalCategoryBudget(ledger);
+  return openingBalance(ledger, key, spent, today) - totalCategoryBudget(ledger, key);
 }
 
 /** Minimo del periodo: valore impostato a mano per QUEL periodo, altrimenti quello automatico. */

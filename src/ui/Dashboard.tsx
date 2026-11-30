@@ -28,52 +28,60 @@ interface ParamsFormProps {
   totalBudget: number;
 }
 
+/** Solo ciò che l'utente ha modificato e non ha ancora salvato; tutto il resto si legge dallo store. */
+interface Draft {
+  start?: string;
+  min?: string;
+  day?: string;
+  /** «Ripristina automatico» premuto: il minimo torna automatico anche se salvato come manuale. */
+  minAuto?: boolean;
+}
+
 /**
- * Parametri del periodo. Lo stato nasce dai valori salvati; quando questi cambiano il componente viene
- * ricreato (prop `key`), quindi non servono effetti di sincronizzazione e non si "perde" ciò che si digita.
+ * Parametri del periodo. I valori mostrati sono SEMPRE derivati dallo store (saldo, fondi, budget delle categorie,
+ * minimo): quando cambiano — nuovi fondi, modifiche alle categorie, altre schede — il modulo si aggiorna subito,
+ * senza stati copiati né ricreazioni. Si conserva soltanto la bozza di ciò che l'utente sta digitando.
  */
 function ParamsForm({ periodKey, metrics: m, payDay, totalBudget }: ParamsFormProps) {
   const { commit } = useApp();
-  const [startText, setStartText] = useState(() => formatInput(m.startBalanceCents));
-  const [minText, setMinText] = useState(() => formatInput(m.minBalanceCents));
-  const [minManual, setMinManual] = useState(() => !m.minBalanceIsAuto);
-  const [dayText, setDayText] = useState(() => String(payDay));
+  const [draft, setDraft] = useState<Draft>({});
 
-  /** Finché il minimo è automatico, segue il saldo che stai digitando: saldo + fondi − totale budget. */
-  function autoMinFor(startValue: string): string {
-    try {
-      return formatInput(parseAmount(startValue) + (m.openingBalanceCents - m.startBalanceCents) - totalBudget);
-    } catch {
-      return minText; // saldo non ancora valido: lascia com'è
-    }
+  const startText = draft.start ?? formatInput(m.startBalanceCents);
+  const dayText = draft.day ?? String(payDay);
+  const minManual = draft.min !== undefined || (draft.minAuto !== true && !m.minBalanceIsAuto);
+  const freeFunds = m.openingBalanceCents - m.startBalanceCents; // fondi senza categoria del periodo (sempre aggiornati)
+  // minimo automatico = saldo (anche quello che stai digitando) + fondi − totale budget del periodo
+  let autoMinText: string;
+  try {
+    autoMinText = formatInput(parseAmount(startText) + freeFunds - totalBudget);
+  } catch {
+    autoMinText = formatInput(m.autoMinBalanceCents); // saldo digitato non ancora valido
   }
-
-  function changeStart(value: string): void {
-    setStartText(value);
-    if (!minManual) setMinText(autoMinFor(value));
-  }
-
-  function changeMin(value: string): void {
-    setMinText(value);
-    setMinManual(true);
-  }
+  const minText = minManual ? (draft.min ?? formatInput(m.minBalanceCents)) : autoMinText;
+  const dirty = draft.start !== undefined || draft.min !== undefined || draft.day !== undefined || draft.minAuto === true;
 
   function restoreAuto(): void {
-    setMinManual(false);
-    setMinText(autoMinFor(startText));
+    setDraft((d) => {
+      const next: Draft = { minAuto: true };
+      if (d.start !== undefined) next.start = d.start;
+      if (d.day !== undefined) next.day = d.day;
+      return next;
+    });
   }
 
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
-    await commit((l) =>
-      savePeriodParams(l, periodKey, parseAmount(startText), minManual ? parseAmount(minText) : null, dayText),
-    );
+    const saved = await commit((l) => ({
+      ...savePeriodParams(l, periodKey, parseAmount(startText), minManual ? parseAmount(minText) : null, dayText),
+      value: true,
+    }));
+    if (saved) setDraft({});
   }
 
   return (
     <form className="params" onSubmit={(event) => void save(event)}>
       <Field label="Saldo a inizio periodo (€)">
-        <input inputMode="decimal" value={startText} onChange={(e) => changeStart(e.target.value)} autoComplete="off" />
+        <input inputMode="decimal" value={startText} onChange={(e) => setDraft((d) => ({ ...d, start: e.target.value }))} autoComplete="off" />
       </Field>
       <Field
         label={
@@ -83,7 +91,7 @@ function ParamsForm({ periodKey, metrics: m, payDay, totalBudget }: ParamsFormPr
           </>
         }
       >
-        <input inputMode="decimal" value={minText} onChange={(e) => changeMin(e.target.value)} autoComplete="off" />
+        <input inputMode="decimal" value={minText} onChange={(e) => setDraft((d) => ({ ...d, min: e.target.value }))} autoComplete="off" />
       </Field>
       {minManual && (
         <button type="button" className="ghost" onClick={restoreAuto}>
@@ -91,15 +99,20 @@ function ParamsForm({ periodKey, metrics: m, payDay, totalBudget }: ParamsFormPr
         </button>
       )}
       <Field label="Giorno stipendio" className="narrow">
-        <input inputMode="numeric" value={dayText} onChange={(e) => setDayText(e.target.value)} autoComplete="off" />
+        <input inputMode="numeric" value={dayText} onChange={(e) => setDraft((d) => ({ ...d, day: e.target.value }))} autoComplete="off" />
       </Field>
       <button type="submit" className="primary">
         Salva
       </button>
+      {dirty && (
+        <button type="button" className="ghost" onClick={() => setDraft({})}>
+          Annulla modifiche
+        </button>
+      )}
       <p className="muted params-note">
         {minManual
-          ? `Minimo impostato a mano. Automatico: ${formatEur(m.autoMinBalanceCents)} (saldo iniziale${m.openingBalanceCents !== m.startBalanceCents ? " + fondi" : ""} − totale budget ${formatEur(totalBudget)}).`
-          : `Minimo automatico: saldo iniziale${m.openingBalanceCents !== m.startBalanceCents ? ` + fondi (${formatEur(m.openingBalanceCents - m.startBalanceCents)})` : ""} − totale budget (${formatEur(totalBudget)}). Scrivi un valore per impostarlo a mano.`}
+          ? `Minimo impostato a mano. Automatico: ${formatEur(m.autoMinBalanceCents)} (saldo iniziale${freeFunds !== 0 ? " + fondi" : ""} − totale budget ${formatEur(totalBudget)}).`
+          : `Minimo automatico: saldo iniziale${freeFunds !== 0 ? ` + fondi (${formatEur(freeFunds)})` : ""} − totale budget (${formatEur(totalBudget)}). Scrivi un valore per impostarlo a mano.`}
       </p>
     </form>
   );
@@ -290,11 +303,11 @@ export function Dashboard({ periodKey }: { periodKey: string }) {
         onToggle={setParamsOpen}
       >
         <ParamsForm
-          key={`${periodKey}|${m.startBalanceCents}|${m.openingBalanceCents}|${m.minBalanceCents}|${m.minBalanceIsAuto}|${ledger.payDay}`}
+          key={periodKey}
           periodKey={periodKey}
           metrics={m}
           payDay={ledger.payDay}
-          totalBudget={totalCategoryBudget(ledger)}
+          totalBudget={totalCategoryBudget(ledger, periodKey)}
         />
       </Collapsible>
     </section>

@@ -6,8 +6,10 @@ import {
   addMethod,
   addMovement,
   AppError,
+  categoriesFor,
   categoryFunds,
   categoryOverview,
+  categorySource,
   categoryTotals,
   centsToDecimalString,
   cleanText,
@@ -52,6 +54,7 @@ import {
 let counter = 0;
 const newId = (): string => `id${++counter}`;
 const TODAY = "2026-10-24";
+const K = "2026-10"; /* periodo usato dai test sulle categorie */
 const deps = { newId, today: TODAY };
 
 /** Ledger con saldo 10.000 € e minimo 9.500 € nel periodo 2026-10. */
@@ -174,7 +177,7 @@ describe("calcoli del periodo", () => {
     assert.equal(startBalance(ledger, "2026-11", spent, TODAY), 980_000);
     assert.equal(startBalance(ledger, "2100-12", spent, TODAY), 980_000);
     // il minimo manuale vale solo per il suo periodo: gli altri sono automatici (saldo − totale budget)
-    assert.equal(computeMetrics(ledger, "2026-11", TODAY).minBalanceCents, 980_000 - totalCategoryBudget(ledger));
+    assert.equal(computeMetrics(ledger, "2026-11", TODAY).minBalanceCents, 980_000 - totalCategoryBudget(ledger, K));
   });
 
   it("budget non positivo", () => {
@@ -240,7 +243,7 @@ describe("modifica di movimenti e fondi", () => {
   it("accetta una categoria/metodo ormai eliminati solo se restano invariati", () => {
     const created = add(baseLedger(), "2026-10-16", "Casa", 1_000);
     const id = created.value.movement.id;
-    const withoutCasa = deleteCategory(created.ledger, "Casa").ledger;
+    const withoutCasa = deleteCategory(created.ledger, K, "Casa").ledger;
     const ok = edit(withoutCasa, id, { amountCents: 2_000 });
     assert.equal(ok.ledger.movements[0]?.category, "Casa");
     assert.throws(() => edit(withoutCasa, id, { category: "Inventata" }), ValidationError);
@@ -278,29 +281,29 @@ describe("modifica di categorie e metodi", () => {
     let ledger = baseLedger();
     ledger = add(ledger, "2026-10-16", "Casa", 1_000).ledger;
     ledger = add(ledger, "2026-10-17", "Svago", 500).ledger;
-    const position = ledger.categories.findIndex((c) => c.name === "Casa");
-    const renamed = updateCategory(ledger, "Casa", "Abitazione", 15_000).ledger;
-    assert.equal(renamed.categories[position]?.name, "Abitazione");
-    assert.equal(renamed.categories[position]?.budgetCents, 15_000);
-    assert.ok(!renamed.categories.some((c) => c.name === "Casa"));
+    const position = categoriesFor(ledger, K).findIndex((c) => c.name === "Casa");
+    const renamed = updateCategory(ledger, K, "Casa", "Abitazione", 15_000).ledger;
+    assert.equal(categoriesFor(renamed, K)[position]?.name, "Abitazione");
+    assert.equal(categoriesFor(renamed, K)[position]?.budgetCents, 15_000);
+    assert.ok(!categoriesFor(renamed, K).some((c) => c.name === "Casa"));
     assert.deepEqual(renamed.movements.map((m) => m.category), ["Abitazione", "Svago"]);
     assert.equal(categoryTotals(renamed, "2026-10").get("Abitazione"), 1_000);
   });
 
   it("cambia solo il budget senza toccare i movimenti", () => {
     const ledger = add(baseLedger(), "2026-10-16", "Casa", 1_000).ledger;
-    const changed = updateCategory(ledger, "Casa", "Casa", 99_900);
-    assert.equal(changed.ledger.categories.find((c) => c.name === "Casa")?.budgetCents, 99_900);
+    const changed = updateCategory(ledger, K, "Casa", "Casa", 99_900);
+    assert.equal(categoriesFor(changed.ledger, K).find((c) => c.name === "Casa")?.budgetCents, 99_900);
     assert.deepEqual(changed.ledger.movements, ledger.movements);
   });
 
   it("rifiuta duplicati, nomi vuoti, budget non validi e categorie inesistenti", () => {
     const ledger = baseLedger();
-    assert.throws(() => updateCategory(ledger, "Casa", "Svago", 100), ValidationError);
-    assert.throws(() => updateCategory(ledger, "Casa", "   ", 100), ValidationError);
-    assert.throws(() => updateCategory(ledger, "Casa", "Casa", -1), ValidationError);
-    assert.throws(() => updateCategory(ledger, "Casa", "Casa", 1.5), ValidationError);
-    assert.throws(() => updateCategory(ledger, "Nessuna", "X", 100), ValidationError);
+    assert.throws(() => updateCategory(ledger, K, "Casa", "Svago", 100), ValidationError);
+    assert.throws(() => updateCategory(ledger, K, "Casa", "   ", 100), ValidationError);
+    assert.throws(() => updateCategory(ledger, K, "Casa", "Casa", -1), ValidationError);
+    assert.throws(() => updateCategory(ledger, K, "Casa", "Casa", 1.5), ValidationError);
+    assert.throws(() => updateCategory(ledger, K, "Nessuna", "X", 100), ValidationError);
   });
 
   it("rinomina un metodo e aggiorna i movimenti; rifiuta duplicati", () => {
@@ -316,9 +319,225 @@ describe("modifica di categorie e metodi", () => {
   });
 
   it("dopo la rinomina si può aggiungere un movimento con il nuovo nome ma non con il vecchio", () => {
-    const renamed = updateCategory(baseLedger(), "Casa", "Abitazione", 10_000).ledger;
+    const renamed = updateCategory(baseLedger(), K, "Casa", "Abitazione", 10_000).ledger;
     assert.doesNotThrow(() => add(renamed, "2026-10-16", "Abitazione", 100));
     assert.throws(() => add(renamed, "2026-10-16", "Casa", 100), ValidationError);
+  });
+});
+
+describe("categorie e budget per periodo", () => {
+  const P = "2026-09"; // periodo precedente
+  const L = "2026-11"; // periodo successivo
+  const names = (l: Ledger, key: string) => categoriesFor(l, key).map((c) => c.name);
+  const budgetOf = (l: Ledger, key: string, name: string) => categoriesFor(l, key).find((c) => c.name === name)?.budgetCents;
+  /** Due periodi con movimenti: settembre (P) e ottobre (K), entrambi in «Casa». */
+  const twoPeriods = (): Ledger => {
+    let l = savePeriodParams(createDefaultLedger(), P, 1_000_000, null, 15).ledger;
+    l = add(l, "2026-09-20", "Casa", 10_000).ledger;
+    l = add(l, "2026-10-20", "Casa", 7_000).ledger;
+    return l;
+  };
+
+  it("un periodo non configurato eredita l'elenco base, poi quello del periodo configurato precedente", () => {
+    const base = createDefaultLedger();
+    assert.deepEqual(categoriesFor(base, K), base.categories);
+    assert.deepEqual(categorySource(base, K), { own: false, from: null });
+    const edited = upsertCategory(base, K, "Viaggi", 5_000).ledger;
+    assert.deepEqual(categorySource(edited, K), { own: true, from: K });
+    assert.ok(names(edited, L).includes("Viaggi")); // il periodo dopo eredita da K
+    assert.deepEqual(categorySource(edited, L), { own: false, from: K });
+    assert.ok(!names(edited, P).includes("Viaggi")); // il periodo prima NON cambia
+    assert.deepEqual(categorySource(edited, P), { own: false, from: null });
+  });
+
+  it("modificare un periodo non altera i periodi precedenti: dati, budget, indicatori", () => {
+    const ledger = twoPeriods();
+    const beforeMetrics = computeMetrics(ledger, P, TODAY);
+    const beforeOverview = categoryOverview(ledger, P);
+    const beforeCategories = categoriesFor(ledger, P);
+    let l = ledger;
+    l = updateCategory(l, K, "Casa", "Abitazione", 99_900).ledger;
+    l = deleteCategory(l, K, "Svago").ledger;
+    l = upsertCategory(l, K, "Viaggi", 12_345).ledger;
+    l = sortCategories(l, K).ledger;
+    l = reorderCategories(l, K, [...names(l, K)].reverse()).ledger;
+    assert.deepEqual(computeMetrics(l, P, TODAY), beforeMetrics);
+    assert.deepEqual(categoryOverview(l, P), beforeOverview);
+    assert.deepEqual(categoriesFor(l, P), beforeCategories);
+    assert.deepEqual(l.movements.filter((m) => m.date < "2026-09-30").map((m) => m.category), ["Casa"]); // il movimento di settembre resta «Casa»
+  });
+
+  it("eliminare una categoria in un periodo non toglie nulla agli altri", () => {
+    const ledger = deleteCategory(twoPeriods(), K, "Casa").ledger;
+    assert.ok(!names(ledger, K).includes("Casa"));
+    assert.equal(budgetOf(ledger, P, "Casa"), 10_000); // settembre conserva categoria e budget
+    assert.equal(categoryTotals(ledger, P).get("Casa"), 10_000);
+    const orphan = categoryOverview(ledger, K).find((r) => r.name === "Casa");
+    assert.deepEqual([orphan?.budgetCents, orphan?.spentCents], [null, 7_000]); // in K resta il movimento, «senza budget»
+    assert.throws(() => add(ledger, "2026-10-21", "Casa", 100), ValidationError); // non più in K
+    assert.doesNotThrow(() => add(ledger, "2026-09-21", "Casa", 100)); // ancora valida in P
+  });
+
+  it("rinominare in un periodo cambia solo movimenti e fondi di quel periodo", () => {
+    let l = twoPeriods();
+    l = addFund(l, { date: "2026-09-25", description: "", amountCents: 500, category: "Casa" }, deps).ledger;
+    l = addFund(l, { date: "2026-10-25", description: "", amountCents: 700, category: "Casa" }, deps).ledger;
+    l = updateCategory(l, K, "Casa", "Abitazione", 10_000).ledger;
+    const byDate = (d: string) => l.movements.find((m) => m.date === d)!.category;
+    assert.equal(byDate("2026-10-20"), "Abitazione");
+    assert.equal(byDate("2026-09-20"), "Casa"); // settembre intatto
+    assert.deepEqual(l.funds.map((f) => [f.date, f.category]), [["2026-09-25", "Casa"], ["2026-10-25", "Abitazione"]]);
+    assert.ok(names(l, P).includes("Casa") && !names(l, P).includes("Abitazione"));
+  });
+
+  it("budget totale e minimo automatico sono per periodo", () => {
+    let l = savePeriodParams(createDefaultLedger(), K, 1_000_000, null, 15).ledger;
+    const minBefore = computeMetrics(l, P, TODAY).minBalanceCents;
+    l = upsertCategory(l, K, "Casa", 20_000).ledger; // 100 € → 200 €
+    assert.equal(totalCategoryBudget(l, K), 56_000 + 10_000);
+    assert.equal(totalCategoryBudget(l, P), 56_000);
+    assert.equal(totalCategoryBudget(l, L), 66_000); // eredita da K
+    assert.equal(computeMetrics(l, K, TODAY).budgetCents, 66_000);
+    assert.equal(computeMetrics(l, P, TODAY).minBalanceCents, minBefore); // il passato non si sposta
+  });
+
+  it("un nuovo periodo parte da una copia modificabile e resta indipendente", () => {
+    let l = upsertCategory(createDefaultLedger(), K, "Viaggi", 5_000).ledger;
+    assert.deepEqual(categoriesFor(l, L), categoriesFor(l, K)); // copia di partenza
+    const kBefore = categoriesFor(l, K);
+    l = upsertCategory(l, L, "Regali", 3_000).ledger; // modifica nel periodo nuovo
+    assert.ok(names(l, L).includes("Regali") && names(l, L).includes("Viaggi"));
+    assert.deepEqual(categoriesFor(l, K), kBefore); // K non cambia
+    assert.ok(names(l, "2026-12").includes("Regali")); // il successivo eredita da L
+    assert.deepEqual(categorySource(l, "2026-12"), { own: false, from: L });
+  });
+
+  it("copia alla modifica: la categoria del periodo precedente non viene aggiornata «a cascata» dopo la copia", () => {
+    const edited = deleteCategory(createDefaultLedger(), K, "Svago").ledger; // K configurato senza «Svago»
+    const l2 = upsertCategory(edited, L, "Viaggi", 100).ledger; // L copia K e aggiunge «Viaggi»
+    const l3 = upsertCategory(l2, K, "Regali", 100).ledger; // poi K cambia ancora
+    assert.ok(!names(l3, L).includes("Regali")); // L, già copiato, non segue più K
+    assert.ok(!names(l3, L).includes("Svago"));
+  });
+
+  it("un periodo che riceve movimenti o fondi si «congela»", () => {
+    let l = deleteCategory(createDefaultLedger(), P, "Svago").ledger; // P configurato
+    assert.ok(!names(l, K).includes("Svago")); // K non configurato: eredita da P (live)
+    l = add(l, "2026-10-20", "Casa", 1_000).ledger; // K riceve un movimento → copia di P
+    assert.deepEqual(categorySource(l, K), { own: true, from: K });
+    l = upsertCategory(l, P, "Regali", 100).ledger; // P cambia dopo
+    assert.ok(!names(l, K).includes("Regali")); // K non lo vede
+    let f = deleteCategory(createDefaultLedger(), P, "Salute").ledger;
+    f = addFund(f, { date: "2026-10-20", description: "", amountCents: 100 }, deps).ledger;
+    assert.equal(categorySource(f, K).own, true);
+  });
+
+  it("senza dati un periodo successivo segue il periodo configurato precedente (ereditarietà viva)", () => {
+    let l = deleteCategory(createDefaultLedger(), P, "Svago").ledger;
+    assert.ok(!names(l, L).includes("Svago"));
+    l = upsertCategory(l, P, "Svago", 6_000).ledger;
+    assert.ok(names(l, L).includes("Svago")); // L non è stato modificato né ha dati: segue
+  });
+
+  it("le categorie dei movimenti e dei fondi si validano sull'elenco del loro periodo", () => {
+    let l = upsertCategory(createDefaultLedger(), K, "Viaggi", 5_000).ledger; // «Viaggi» esiste da K in poi
+    assert.doesNotThrow(() => add(l, "2026-10-20", "Viaggi", 100));
+    assert.throws(() => add(l, "2026-09-20", "Viaggi", 100), ValidationError); // non in settembre
+    assert.doesNotThrow(() => addFund(l, { date: "2026-10-20", description: "", amountCents: 100, category: "Viaggi" }, deps));
+    assert.throws(() => addFund(l, { date: "2026-09-20", description: "", amountCents: 100, category: "Viaggi" }, deps), ValidationError);
+    // spostando un movimento di data, la nuova data usa il proprio elenco
+    const inSeptember = add(l, "2026-09-20", "Casa", 100);
+    const id = inSeptember.value.movement.id;
+    const move = (date: string, category: string) =>
+      updateMovement(inSeptember.ledger, id, { date, description: "", category, method: "Contanti", amountCents: 100 }, deps);
+    assert.doesNotThrow(() => move("2026-10-20", "Viaggi")); // spostato in ottobre: «Viaggi» esiste lì
+    assert.throws(() => move("2026-09-21", "Viaggi"), ValidationError); // restando in settembre: non esiste
+    assert.doesNotThrow(() => move("2026-10-20", "Casa")); // categoria invariata: sempre accettata
+  });
+
+  it("gli avvisi di superamento usano il budget del periodo", () => {
+    let l = savePeriodParams(createDefaultLedger(), P, 1_000_000, null, 15).ledger;
+    l = upsertCategory(l, K, "Casa", 50_000).ledger; // Casa: 100 € in P, 500 € in K
+    assert.equal(add(l, "2026-09-20", "Casa", 20_000).value.categoryAlert?.budgetCents, 10_000); // 200 € > 100 € in P
+    assert.equal(add(l, "2026-10-20", "Casa", 20_000).value.categoryAlert, null); // 200 € < 500 € in K
+  });
+
+  it("l'ordine delle categorie è per periodo", () => {
+    let l = twoPeriods();
+    const pOrder = names(l, P);
+    l = reorderCategories(l, K, [...names(l, K)].reverse()).ledger;
+    assert.deepEqual(names(l, P), pOrder);
+    assert.deepEqual(names(l, K), [...pOrder].reverse());
+  });
+
+  it("round-trip del file con categorie per periodo, ordine incluso", () => {
+    let l = twoPeriods();
+    l = upsertCategory(l, K, "Zeta", 100).ledger;
+    l = reorderCategories(l, K, ["Zeta", ...names(l, K).filter((n) => n !== "Zeta")]).ledger;
+    const text = serializeLedger(l);
+    assert.ok(text.includes('"categorie_mensili"'));
+    const back = parseBackup(text, newId);
+    assert.deepEqual(back, l);
+    assert.equal(names(back, K)[0], "Zeta");
+  });
+
+  it("un file senza «categorie_mensili» resta valido (solo elenco base)", () => {
+    const old = ledgerFromJson({ categorie: { Casa: "100.00" }, metodi: ["Contanti"] }, newId);
+    assert.deepEqual(old.periodCategories, {});
+    assert.deepEqual(categoriesFor(old, K), [{ name: "Casa", budgetCents: 10_000 }]);
+    assert.ok(!serializeLedger(createDefaultLedger()).includes("categorie_mensili"));
+  });
+
+  it("nel file i fondi con una categoria assente nel LORO periodo diventano «senza categoria»", () => {
+    const ledger = ledgerFromJson(
+      {
+        categorie: { Casa: "100.00" },
+        categorie_mensili: { "2026-10": [{ nome: "Casa", budget: "100.00" }, { nome: "Viaggi", budget: "50.00" }] },
+        fondi: [
+          { data: "2026-09-20", importo: "1.00", categoria: "Viaggi" }, // settembre: «Viaggi» non esiste
+          { data: "2026-10-20", importo: "1.00", categoria: "Viaggi" }, // ottobre: esiste
+        ],
+      },
+      newId,
+    );
+    assert.deepEqual(ledger.funds.map((f) => f.category), [null, "Viaggi"]);
+  });
+
+  it("rifiuta categorie per periodo ostili", () => {
+    const row = { nome: "Casa", budget: "1.00" };
+    const bad: unknown[] = [
+      { categorie_mensili: [] },
+      { categorie_mensili: "x" },
+      { categorie_mensili: { "../etc": [row] } },
+      { categorie_mensili: { "2026-13": [row] } },
+      { categorie_mensili: { "1999-01": [row] } },
+      { categorie_mensili: { "2026-10": "x" } },
+      { categorie_mensili: { "2026-10": [{ ...row, budget: "-1" }] } },
+      { categorie_mensili: { "2026-10": [{ ...row, budget: "1e9" }] } },
+      { categorie_mensili: { "2026-10": [{ ...row, nome: "" }] } },
+      { categorie_mensili: { "2026-10": [{ ...row, nome: 42 }] } },
+      { categorie_mensili: { "2026-10": [null] } },
+      { categorie_mensili: { "2026-10": Array.from({ length: 201 }, (_, i) => ({ nome: "C" + i, budget: "1.00" })) } },
+    ];
+    for (const value of bad) assert.throws(() => ledgerFromJson(value, newId), AppError, JSON.stringify(value).slice(0, 80));
+    const dup = ledgerFromJson({ categorie_mensili: { "2026-10": [row, { nome: "Casa", budget: "2.00" }] } }, newId);
+    assert.deepEqual(categoriesFor(dup, K), [{ name: "Casa", budgetCents: 200 }]); // duplicati: vale l'ultimo
+  });
+
+  it("non modifica mai lo stato precedente (immutabilità)", () => {
+    const l = twoPeriods();
+    const before = serializeLedger(l);
+    updateCategory(l, K, "Casa", "X", 1);
+    deleteCategory(l, K, "Casa");
+    upsertCategory(l, L, "Nuova", 1);
+    sortCategories(l, K);
+    assert.equal(serializeLedger(l), before);
+  });
+
+  it("rifiuta un periodo non valido", () => {
+    for (const key of ["2026-13", "../x", "", "1999-12"]) {
+      assert.throws(() => upsertCategory(createDefaultLedger(), key, "X", 1), ValidationError, key);
+    }
   });
 });
 
@@ -474,9 +693,9 @@ describe("fondi con categoria", () => {
 
   it("rinominando una categoria il fondo la segue; eliminandola torna «senza categoria»", () => {
     const ledger = withFund(baseLedger(), 2_000, "Casa").ledger;
-    const renamed = updateCategory(ledger, "Casa", "Abitazione", 10_000).ledger;
+    const renamed = updateCategory(ledger, K, "Casa", "Abitazione", 10_000).ledger;
     assert.equal(renamed.funds[0]?.category, "Abitazione");
-    const deleted = deleteCategory(renamed, "Abitazione").ledger;
+    const deleted = deleteCategory(renamed, K, "Abitazione").ledger;
     assert.equal(deleted.funds[0]?.category, null);
     assert.equal(deleted.funds.length, 1);
   });
@@ -503,9 +722,9 @@ describe("riepilogo per categoria", () => {
     let ledger = baseLedger();
     ledger = add(ledger, "2026-10-16", "Casa", 1_000).ledger;
     ledger = add(ledger, "2026-10-17", "Altro", 300).ledger;
-    ledger = deleteCategory(ledger, "Altro").ledger; // «Altro» resta sui movimenti ma senza budget
+    ledger = deleteCategory(ledger, K, "Altro").ledger; // «Altro» resta sui movimenti ma senza budget
     const rows = categoryOverview(ledger, "2026-10");
-    assert.deepEqual(rows.slice(0, ledger.categories.length).map((r) => r.name), ledger.categories.map((c) => c.name));
+    assert.deepEqual(rows.slice(0, categoriesFor(ledger, K).length).map((r) => r.name), categoriesFor(ledger, K).map((c) => c.name));
     assert.equal(rows.find((r) => r.name === "Casa")?.spentCents, 1_000);
     assert.equal(rows.find((r) => r.name === "Trasporti")?.spentCents, 0);
     const orphan = rows.at(-1);
@@ -582,7 +801,7 @@ describe("saldo minimo automatico", () => {
 
   it("di default è saldo iniziale − totale budget", () => {
     const ledger = savePeriodParams(createDefaultLedger(), "2026-10", 1_000_000, null, 15).ledger;
-    assert.equal(totalCategoryBudget(ledger), TOTAL);
+    assert.equal(totalCategoryBudget(ledger, K), TOTAL);
     const m = computeMetrics(ledger, "2026-10", TODAY);
     assert.equal(m.minBalanceIsAuto, true);
     assert.equal(m.minBalanceCents, 1_000_000 - TOTAL);
@@ -592,7 +811,7 @@ describe("saldo minimo automatico", () => {
 
   it("segue le modifiche ai budget delle categorie", () => {
     let ledger = savePeriodParams(createDefaultLedger(), "2026-10", 1_000_000, null, 15).ledger;
-    ledger = upsertCategory(ledger, "Casa", 20_000).ledger; // +100 €
+    ledger = upsertCategory(ledger, K, "Casa", 20_000).ledger; // +100 €
     const m = computeMetrics(ledger, "2026-10", TODAY);
     assert.equal(m.budgetCents, TOTAL + 10_000);
     assert.equal(m.minBalanceCents, 1_000_000 - TOTAL - 10_000);
@@ -774,7 +993,7 @@ describe("operazioni", () => {
     const ledger = baseLedger();
     const before = serializeLedger(ledger);
     add(ledger, "2026-10-16", "Casa", 100);
-    upsertCategory(ledger, "Nuova", 100);
+    upsertCategory(ledger, K, "Nuova", 100);
     assert.equal(serializeLedger(ledger), before);
   });
 
@@ -786,16 +1005,16 @@ describe("operazioni", () => {
   });
 
   it("gestisce categorie e metodi", () => {
-    let ledger = upsertCategory(createDefaultLedger(), "  Viaggi ", 12_345).ledger;
-    assert.equal(ledger.categories.at(-1)?.name, "Viaggi");
-    ledger = upsertCategory(ledger, "Viaggi", 500).ledger;
-    assert.equal(ledger.categories.filter((c) => c.name === "Viaggi").length, 1);
-    assert.equal(ledger.categories.at(-1)?.budgetCents, 500);
-    assert.throws(() => upsertCategory(ledger, "X", -1), ValidationError);
-    assert.throws(() => deleteCategory(ledger, "Nessuna"), ValidationError);
-    assert.throws(() => reorderCategories(ledger, ["Casa"]), ValidationError);
-    ledger = sortCategories(ledger).ledger;
-    assert.deepEqual(ledger.categories.map((c) => c.name), [...ledger.categories.map((c) => c.name)].sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" })));
+    let ledger = upsertCategory(createDefaultLedger(), K, "  Viaggi ", 12_345).ledger;
+    assert.equal(categoriesFor(ledger, K).at(-1)?.name, "Viaggi");
+    ledger = upsertCategory(ledger, K, "Viaggi", 500).ledger;
+    assert.equal(categoriesFor(ledger, K).filter((c) => c.name === "Viaggi").length, 1);
+    assert.equal(categoriesFor(ledger, K).at(-1)?.budgetCents, 500);
+    assert.throws(() => upsertCategory(ledger, K, "X", -1), ValidationError);
+    assert.throws(() => deleteCategory(ledger, K, "Nessuna"), ValidationError);
+    assert.throws(() => reorderCategories(ledger, K, ["Casa"]), ValidationError);
+    ledger = sortCategories(ledger, K).ledger;
+    assert.deepEqual(categoriesFor(ledger, K).map((c) => c.name), [...categoriesFor(ledger, K).map((c) => c.name)].sort((a, b) => a.localeCompare(b, "it", { sensitivity: "base" })));
     assert.throws(() => addMethod(ledger, "Contanti"), ValidationError);
     assert.ok(addMethod(ledger, "Satispay").ledger.methods.includes("Satispay"));
   });

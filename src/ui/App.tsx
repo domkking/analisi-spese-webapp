@@ -73,7 +73,7 @@ export function App() {
         {tab === "dashboard" && <Dashboard periodKey={periodKey} />}
         {tab === "movimenti" && <Transactions periodKey={periodKey} onPeriodChange={setPeriodKey} />}
         {tab === "fondi" && <Funds periodKey={periodKey} onPeriodChange={setPeriodKey} />}
-        {tab === "categorie" && <Categories />}
+        {tab === "categorie" && <Categories key={periodKey} periodKey={periodKey} />}
         {tab === "dati" && <DataPage />}
         {tab === "istruzioni" && <Help />}
       </main>

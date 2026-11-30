@@ -36,7 +36,7 @@ export function DataPage() {
       const imported = parseBackup(await file.text(), newId);
       const ok = await confirm({
         title: "Importare il backup?",
-        message: `Il file contiene ${plural(imported.movements.length, "movimento", "movimenti")}, ${plural(imported.funds.length, "fondo", "fondi")} e ${plural(imported.categories.length, "categoria", "categorie")}. I dati attuali verranno sostituiti (ne resta un backup automatico).`,
+        message: `Il file contiene ${plural(imported.movements.length, "movimento", "movimenti")}, ${plural(imported.funds.length, "fondo", "fondi")} e ${plural(imported.categories.length, "categoria", "categorie")} base${Object.keys(imported.periodCategories).length > 0 ? ` e ${plural(Object.keys(imported.periodCategories).length, "periodo con categorie proprie", "periodi con categorie proprie")}` : ""}. I dati attuali verranno sostituiti (ne resta un backup automatico).`,
         confirmLabel: "Importa e sostituisci",
       });
       if (ok && (await replaceAll(imported))) notify("info", "Backup importato.");
